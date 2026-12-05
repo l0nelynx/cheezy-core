@@ -248,13 +248,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		return nil, err
 	}
 
-	if singMuxOption != nil {
-		if singMuxOption.Enabled {
-			proxy, err = outbound.NewSingMux(*singMuxOption, proxy)
-			if err != nil {
-				return nil, err
-			}
+	if singMuxOption != nil && singMuxOption.Enabled {
+		wrapped, err := outbound.NewSingMux(*singMuxOption, proxy)
+		if err != nil {
+			_ = proxy.Close()
+			return nil, err
 		}
+		proxy = wrapped
 	}
 
 	proxy = outbound.NewAutoCloseProxyAdapter(proxy)
