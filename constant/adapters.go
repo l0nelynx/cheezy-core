@@ -57,6 +57,8 @@ const (
 	ZeroTier
 	EasyTier
 	GostRelay
+	Freedom
+	AntiLag
 )
 
 const (
@@ -123,6 +125,15 @@ type ProxyInfo struct {
 	RoutingMark  int
 	ProviderName string
 	DialerProxy  string
+}
+
+// IdleCloser is an adapter keeping a session open between connections (QUIC
+// for TUIC and Hysteria2) that it can drop while nothing has used it for idle:
+// the session's keep-alive goes on whether or not anything uses it, and on a
+// phone with the screen off that is a radio wake-up every few seconds. The
+// next connection opens a new one. See tunnel/powersave.go.
+type IdleCloser interface {
+	CloseIdle(idle time.Duration)
 }
 
 type ProxyAdapter interface {
@@ -248,6 +259,8 @@ func (at AdapterType) String() string {
 		return "EasyTier"
 	case GostRelay:
 		return "GostRelay"
+	case Freedom:
+		return "Freedom"
 	case Relay:
 		return "Relay"
 	case Selector:
@@ -260,6 +273,8 @@ func (at AdapterType) String() string {
 		return "LoadBalance"
 	case Smart:
 		return "Smart"
+	case AntiLag:
+		return "AntiLag"
 	default:
 		return "Unknown"
 	}

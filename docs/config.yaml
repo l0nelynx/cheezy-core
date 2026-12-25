@@ -981,8 +981,8 @@ proxies: # socks5
     reality-opts:
       public-key: xxx
       short-id: xxx # optional
-      support-x25519mlkem768: false # 如果服务端支持可手动设置为true
-    client-fingerprint: chrome # cannot be empty
+      # mldsa65-verify: <base64url ML-DSA-65 public key> # optional
+    client-fingerprint: chrome # REALITY defaults to chrome; use chrome120 for legacy servers
 
   - name: "vless-reality-grpc"
     type: vless
@@ -1008,7 +1008,7 @@ proxies: # socks5
     reality-opts:
       public-key: CrrQSjAG_YkHLwvM2M-7XkKJilgL5upBKCp0od0tLhE
       short-id: 10f897e26c4b9478
-      support-x25519mlkem768: false # 如果服务端支持可手动设置为true
+      # mldsa65-verify: <base64url ML-DSA-65 public key> # optional
 
   - name: "vless-ws"
     type: vless
@@ -1256,6 +1256,7 @@ proxies: # socks5
     # up: "30 Mbps" # 若不写单位，默认为 Mbps
     # down: "200 Mbps" # 若不写单位，默认为 Mbps
     # bbr-profile: "" # Available: "standard", "conservative", "aggressive". Default: "standard"
+    # udp-max-queue-delay: 0ms # Optional UDP sender expiry before WriteTo; 0 disables. See docs/hysteria2-latency.md.
     password: yourpassword
     # obfs: salamander # 默认为空，如果填写则开启 obfs，目前支持 salamander 和 gecko
     # obfs-password: yourpassword
@@ -1806,6 +1807,26 @@ proxies: # socks5
     type: direct
     interface-name: en1
     routing-mark: 6667
+  # VLESS/VMess/Trojan also accept fragment directly in the proxy block:
+  # fragment: {packets: tlshello, split: sni, interval: "1-3"}
+  # This subscription-friendly form needs no separate Freedom/dialer-proxy.
+  # Freedom: DIRECT with optional TLS fragmentation and TCP socket options.
+  # Host-scoped rules and dialer-proxy examples: docs/freedom.md
+  - name: FRAGMENT
+    type: freedom
+    fragment:
+      packets: tlshello
+      length: "100-200"
+      interval: "0"
+      # split: sni # cuts inside SNI labels instead; length is then unnecessary
+      # max-split: "3"
+      # wait: ack # Windows uses fallback-delay instead of ACK statistics
+      # fallback-delay: 500
+    # sockopt:
+    #   tcp-congestion: bbr # Linux/Android only
+    #   tcp-user-timeout: 10000 # ms; Linux/Android only
+    #   tcp-keep-alive-idle: 300 # seconds
+    #   tcp-keep-alive-interval: 60 # seconds
 proxy-groups:
   # url-test 将按照 url 测试结果使用延迟最低节点
   - name: "auto"

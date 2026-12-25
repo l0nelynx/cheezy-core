@@ -26,6 +26,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		proxy outbound.ProxyAdapter
 		err   error
 	)
+	var singMuxOption *outbound.SingMuxOption
+	if muxMapping, muxExist := mapping["smux"].(map[string]any); muxExist {
+		singMuxOption = &outbound.SingMuxOption{}
+		if err = decoder.Decode(muxMapping, singMuxOption); err != nil {
+			return nil, err
+		}
+	}
 	switch proxyType {
 	case "ss":
 		ssOption := &outbound.ShadowSocksOption{BasicOption: basicOption}
@@ -67,6 +74,9 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		err = decoder.Decode(mapping, vlessOption)
 		if err != nil {
 			break
+		}
+		if singMuxOption != nil && singMuxOption.Enabled {
+			vlessOption.XrayMux = outbound.XrayMuxOption{}
 		}
 		proxy, err = outbound.NewVless(*vlessOption)
 	case "snell":
@@ -132,6 +142,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			break
 		}
 		proxy = outbound.NewDirectWithOption(*directOption)
+	case "freedom":
+		freedomOption := &outbound.FreedomOption{BasicOption: basicOption}
+		err = decoder.Decode(mapping, freedomOption)
+		if err != nil {
+			break
+		}
+		proxy, err = outbound.NewFreedom(*freedomOption)
 	case "dns":
 		dnsOptions := &outbound.DnsOption{BasicOption: basicOption}
 		err = decoder.Decode(mapping, dnsOptions)
@@ -238,20 +255,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		return nil, err
 	}
 
-	if muxMapping, muxExist := mapping["smux"].(map[string]any); muxExist {
-		muxOption := &outbound.SingMuxOption{}
-		if err := decoder.Decode(muxMapping, muxOption); err != nil {
+	if singMuxOption != nil && singMuxOption.Enabled {
+		wrapped, err := outbound.NewSingMux(*singMuxOption, proxy)
+		if err != nil {
 			_ = proxy.Close()
 			return nil, err
 		}
-		if muxOption.Enabled {
-			wrapped, err := outbound.NewSingMux(*muxOption, proxy)
-			if err != nil {
-				_ = proxy.Close()
-				return nil, err
-			}
-			proxy = wrapped
-		}
+		proxy = wrapped
 	}
 
 	proxy = outbound.NewAutoCloseProxyAdapter(proxy)

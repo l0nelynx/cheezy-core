@@ -14,6 +14,7 @@ import (
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/constant/features"
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/transport/tuic/common"
 
@@ -31,9 +32,13 @@ const defaultHopInterval = 30
 
 type Hysteria2 struct {
 	*Base
+	quicMonitor hyQUICMonitor
 
 	option *Hysteria2Option
 	client *hysteria2.Client
+
+	activity         sessionActivity
+	udpMaxQueueDelay time.Duration
 }
 
 type Hysteria2Option struct {
@@ -62,6 +67,7 @@ type Hysteria2Option struct {
 	BBRProfile        string     `proxy:"bbr-profile,omitempty"`
 	UdpMTU            int        `proxy:"udp-mtu,omitempty"`
 	HandshakeTimeout  int        `proxy:"handshake-timeout,omitempty"`
+	UDPMaxQueueDelay  string     `proxy:"udp-max-queue-delay,omitempty"`
 
 	RealmOpts Hysteria2RealmOption `proxy:"realm-opts,omitempty"`
 
@@ -90,9 +96,18 @@ type Hysteria2RealmOption struct {
 }
 
 func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+	if features.WithPowerSave {
+		h.activity.acquire()
+	}
 	c, err := h.client.DialConn(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
 	if err != nil {
+		if features.WithPowerSave {
+			h.activity.release()
+		}
 		return nil, err
+	}
+	if features.WithPowerSave {
+		c = &countedConn{Conn: c, release: h.activity.release}
 	}
 	return NewConn(c, h), nil
 }
@@ -101,14 +116,34 @@ func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadat
 	if err = h.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
+	if features.WithPowerSave {
+		h.activity.acquire()
+	}
 	pc, err := h.client.ListenPacket(ctx)
+	if features.WithPowerSave && (err != nil || pc == nil) {
+		h.activity.release()
+	}
 	if err != nil {
 		return nil, err
 	}
 	if pc == nil {
 		return nil, errors.New("packetConn is nil")
 	}
+	if features.WithPowerSave {
+		pc = &countedPacketConn{PacketConn: pc, release: h.activity.release}
+	}
 	return NewPacketConn(N.NewThreadSafePacketConn(pc), h), nil
+}
+
+// CloseIdle implements C.IdleCloser
+func (h *Hysteria2) CloseIdle(idle time.Duration) {
+	if !features.WithPowerSave || h.client == nil {
+		return
+	}
+	h.activity.closeIdle(idle, func() {
+		log.Debugln("[Hysteria2] %s: closing the idle session", h.Name())
+		_ = h.client.CloseWithError(errIdleSession)
+	})
 }
 
 // Close implements C.ProxyAdapter
@@ -126,7 +161,19 @@ func (h *Hysteria2) ProxyInfo() C.ProxyInfo {
 	return info
 }
 
+func (h *Hysteria2) UDPMaxQueueDelay() time.Duration {
+	return h.udpMaxQueueDelay
+}
+
 func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
+	var udpMaxQueueDelay time.Duration
+	if option.UDPMaxQueueDelay != "" {
+		var err error
+		udpMaxQueueDelay, err = time.ParseDuration(option.UDPMaxQueueDelay)
+		if err != nil || udpMaxQueueDelay < 0 {
+			return nil, fmt.Errorf("invalid udp-max-queue-delay %q: expected a non-negative duration such as 50ms", option.UDPMaxQueueDelay)
+		}
+	}
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
 	outbound := &Hysteria2{
 		Base: NewBase(BaseOption{
@@ -139,7 +186,8 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 			RoutingMark:  option.RoutingMark,
 			Prefer:       option.IPVersion,
 		}),
-		option: &option,
+		option:           &option,
+		udpMaxQueueDelay: udpMaxQueueDelay,
 	}
 	outbound.dialer = option.NewDialer(outbound.DialOptions())
 
@@ -226,7 +274,11 @@ func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 			if err != nil {
 				return nil, nil, err
 			}
-			return common.DialQuic(ctx, addr, outbound.DialOptions(), dialer, tlsCfg, cfg, common.DialQuicOption{Early: early})
+			pc, conn, err := common.DialQuic(ctx, addr, outbound.DialOptions(), dialer, tlsCfg, cfg, common.DialQuicOption{Early: early})
+			if err == nil {
+				outbound.quicMonitor.attach(conn)
+			}
+			return pc, conn, err
 		}),
 		SetBBRCongestion: func(quicConn *quic.Conn) {
 			common.SetCongestionController(quicConn, "bbr", option.CWND, option.BBRProfile)
